@@ -35,13 +35,14 @@ const defaultUsers = [
     { username: "owner", password: "Owner@123" || "owner123", role: "owner", fullName: "Owner Admin" }
 ];
 
-const protocolOptions = ["TBD15-201", "Brilliant B011", "Align", "Transgender", "Other"];
+const protocolOptions = ["TBD15-201", "Brilliant B011", "Align", "Transgender", "NC010", "Other"];
 
 const siteOptions = [
     "710-006 (Aurum Institute CRS)",
     "710-045 (WITS RHI-Shandukani Research)",
     "710-TASK Clinical Research Centre",
     "710-040 (Centre of Tuberculosis Research Innovation)",
+    "710-040 (University of Cape Town Lung Institute)",
     "Other"
 ];
 
@@ -51,7 +52,8 @@ const sampleTypeOptions = [
     "4ml SST",
     "Urine",
     "PK Plasma Aliquots",
-    "Spot Sputum"
+    "Spot Sputum",
+    "Other"
 ];
 
 const shippingTempOptions = [
@@ -572,15 +574,16 @@ function renderSampleRows(role, rows, form = {}) {
 
     return usable.map(row => {
         const tempIsOther = row.shipping_temp && !shippingTempOptions.includes(row.shipping_temp);
-
+const sampleTypeIsOther = row.sample_type && !sampleTypeOptions.includes(row.sample_type);
         return `
             <tr class="sample-row">
                 <td class="${activeRoleClass(role, "site")}">
-                    <select name="sample_type[]" ${disabled(canEditSite)} ${requiredAttr(canEditSite, "Sample Type")}>
-                        ${renderOptions(sampleTypeOptions, row.sample_type)}
-                    </select>
-                    ${!canEditSite ? `<input type="hidden" name="sample_type[]" value="${escapeHtml(row.sample_type || "")}">` : ""}
-                </td>
+    <select name="sample_type[]" onchange="toggleSampleTypeOther(this)" ${disabled(canEditSite)} ${requiredAttr(canEditSite, "Sample Type")}>
+        ${renderOptions(sampleTypeOptions, sampleTypeIsOther ? "Other" : row.sample_type)}
+    </select>
+    ${!canEditSite ? `<input type="hidden" name="sample_type[]" value="${escapeHtml(row.sample_type || "")}">` : ""}
+    ${canEditSite ? `<input name="sample_type_other[]" class="${sampleTypeIsOther ? "" : "hidden"}" value="${sampleTypeIsOther ? escapeHtml(row.sample_type) : ""}" placeholder="Enter sample type" ${sampleTypeIsOther ? 'data-required-label="Other Sample Type"' : ""}>` : ""}
+</td>
 
                 <td class="${activeRoleClass(role, "site")}">
                     <select name="shipping_temp[]" onchange="toggleRowOther(this)" ${disabled(canEditSite)} ${requiredAttr(canEditSite, "Shipping Temperature")}>
@@ -846,7 +849,19 @@ function toggleOther(select, inputId){
         input.value = "";
     }
 }
+function toggleSampleTypeOther(select){
+    const input = select.parentElement.querySelector('input[name="sample_type_other[]"]');
+    if(!input) return;
 
+    if(select.value === "Other"){
+        input.classList.remove("hidden");
+        input.setAttribute("data-required-label", "Other Sample Type");
+    } else {
+        input.classList.add("hidden");
+        input.removeAttribute("data-required-label");
+        input.value = "";
+    }
+}
 function toggleRowOther(select){
     const input = select.parentElement.querySelector('input[name="shipping_temp_other[]"]');
     if(!input) return;
@@ -880,9 +895,18 @@ function addSampleRow(){
     const tr = document.createElement("tr");
     tr.className = "sample-row";
     tr.innerHTML = \`
-        <td class="${activeRoleClass(role, "site")}"><select name="sample_type[]" data-required-label="Sample Type">
-            <option value="4ml EDTA">4ml EDTA</option><option value="6ml EDTA">6ml EDTA</option><option value="4ml SST">4ml SST</option><option value="Urine">Urine</option><option value="PK Plasma Aliquots">PK Plasma Aliquots</option><option value="Spot Sputum">Spot Sputum</option>
-        </select></td>
+        <td class="${activeRoleClass(role, "site")}">
+    <select name="sample_type[]" onchange="toggleSampleTypeOther(this)" data-required-label="Sample Type">
+        <option value="4ml EDTA">4ml EDTA</option>
+        <option value="6ml EDTA">6ml EDTA</option>
+        <option value="4ml SST">4ml SST</option>
+        <option value="Urine">Urine</option>
+        <option value="PK Plasma Aliquots">PK Plasma Aliquots</option>
+        <option value="Spot Sputum">Spot Sputum</option>
+        <option value="Other">Other</option>
+    </select>
+    <input name="sample_type_other[]" class="hidden" placeholder="Enter sample type">
+</td>
         <td class="${activeRoleClass(role, "site")}"><select name="shipping_temp[]" onchange="toggleRowOther(this)" data-required-label="Shipping Temperature">
             <option value="Ambient 15-25">Ambient 15-25</option><option value="Refrigerated 2-8">Refrigerated 2-8</option><option value="Frozen -80">Frozen -80</option><option value="LN2 -196">LN2 -196</option><option value="Other">Other</option>
         </select><input name="shipping_temp_other[]" class="hidden" placeholder="Enter temp condition"></td>
@@ -1013,6 +1037,7 @@ document.getElementById("ecocForm").addEventListener("submit", function(event){
 
 async function replaceSamples(formId, d) {
     const sampleTypes = normalizeArray(d.sample_type);
+const sampleTypeOthers = normalizeArray(d.sample_type_other);
     const shippingTemps = normalizeArray(d.shipping_temp);
     const shippingTempOthers = normalizeArray(d.shipping_temp_other);
     const tubesSent = normalizeArray(d.tubes_sent);
@@ -1027,6 +1052,7 @@ async function replaceSamples(formId, d) {
     await pool.query("DELETE FROM coc_sample_rows WHERE form_id=$1", [formId]);
 
     for (let i = 0; i < sampleTypes.length; i++) {
+const sampleType = sampleTypes[i] === "Other" ? sampleTypeOthers[i] : sampleTypes[i];
         const temp = shippingTemps[i] === "Other" ? shippingTempOthers[i] : shippingTemps[i];
         await pool.query(`
             INSERT INTO coc_sample_rows (
@@ -1073,6 +1099,7 @@ async function replaceJobs(formId, d) {
 
 function mergeRowsForRole(role, d, existingRows) {
     const sampleTypes = normalizeArray(d.sample_type);
+const sampleTypeOthers = normalizeArray(d.sample_type_other);
     const shippingTemps = normalizeArray(d.shipping_temp);
     const shippingTempOthers = normalizeArray(d.shipping_temp_other);
     const tubesSent = normalizeArray(d.tubes_sent);
@@ -1089,10 +1116,11 @@ function mergeRowsForRole(role, d, existingRows) {
 
     for (let i = 0; i < rowCount; i++) {
         const old = existingRows[i] || {};
+const sampleType = sampleTypes[i] === "Other" ? sampleTypeOthers[i] : sampleTypes[i];
         const temp = shippingTemps[i] === "Other" ? shippingTempOthers[i] : shippingTemps[i];
 
         rows.push({
-            sample_type: role === "site" ? sampleTypes[i] : old.sample_type,
+            sample_type: role === "site" ? sampleType : old.sample_type,
             shipping_temp: role === "site" ? temp : old.shipping_temp,
             shipping_temp_other: role === "site" ? shippingTempOthers[i] : old.shipping_temp_other,
             tubes_sent: role === "site" ? tubesSent[i] : old.tubes_sent,
